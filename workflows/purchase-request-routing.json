@@ -1,0 +1,104 @@
+{
+  "name": "Purchase Request Intake and Routing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "purchase-requests",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "24b632d5-5ee5-4c95-bdfc-54fe4906b005",
+      "name": "Receive Purchase Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-640, 0],
+      "webhookId": "c43532ce-c45c-4b45-b03d-7d4e6951a906"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body ?? $json;\nconst requestId = String(body.requestId ?? '').trim();\nconst requester = String(body.requester ?? '').trim();\nconst department = String(body.department ?? '').trim();\nconst description = String(body.description ?? '').trim();\nconst currency = String(body.currency ?? 'USD').trim().toUpperCase();\nconst amount = Number(body.amount);\nconst errors = [];\nif (!requestId) errors.push('requestId is required');\nif (!requester) errors.push('requester is required');\nif (!department) errors.push('department is required');\nif (!description) errors.push('description is required');\nif (!Number.isFinite(amount) || amount <= 0) errors.push('amount must be a positive number');\nif (!/^[A-Z]{3}$/.test(currency)) errors.push('currency must be a 3-letter code');\nlet approvalRoute = 'invalid';\nif (errors.length === 0) {\n  if (amount <= 250) approvalRoute = 'auto_review';\n  else if (amount <= 5000) approvalRoute = 'manager_approval';\n  else approvalRoute = 'finance_review';\n}\nreturn [{ json: { requestId, requester, department, description, amount: Number.isFinite(amount) ? amount : null, currency, approvalRoute, valid: errors.length === 0, errors, receivedAt: new Date().toISOString() } }];"
+      },
+      "id": "e7112f48-d66c-420e-b46a-3fb888d06c04",
+      "name": "Validate and Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-400, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2},
+          "conditions": [{"id": "0f86a9de-e2cb-4ed3-96c6-dff284b176f0", "leftValue": "={{ $json.valid }}", "rightValue": true, "operator": {"type": "boolean", "operation": "equals"}}],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fb34133e-b2a3-4808-88de-a2eb45bf2f93",
+      "name": "Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [-160, 0]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2}, "conditions": [{"leftValue": "={{ $json.approvalRoute }}", "rightValue": "auto_review", "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"}, "renameOutput": true, "outputKey": "auto_review"},
+            {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2}, "conditions": [{"leftValue": "={{ $json.approvalRoute }}", "rightValue": "manager_approval", "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"}, "renameOutput": true, "outputKey": "manager_approval"},
+            {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2}, "conditions": [{"leftValue": "={{ $json.approvalRoute }}", "rightValue": "finance_review", "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"}, "renameOutput": true, "outputKey": "finance_review"}
+          ]
+        },
+        "options": {"fallbackOutput": "extra"}
+      },
+      "id": "556fb60d-0a09-43d3-a887-4cc44673f443",
+      "name": "Select Approval Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [80, -80]
+    },
+    {
+      "parameters": {"respondWith": "json", "responseBody": "={{ { ok: true, requestId: $json.requestId, status: 'received', route: $json.approvalRoute, message: 'Request received for low-value review.' } }}", "options": {"responseCode": 202}},
+      "id": "ab6c0d65-5da6-4b08-9f3b-9a7b8d25a740",
+      "name": "Acknowledge Low Value",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [400, -320]
+    },
+    {
+      "parameters": {"respondWith": "json", "responseBody": "={{ { ok: true, requestId: $json.requestId, status: 'pending_approval', route: $json.approvalRoute, message: 'Request queued for manager approval.' } }}", "options": {"responseCode": 202}},
+      "id": "7fe50383-78cf-40db-ad34-ea9db497a3d6",
+      "name": "Queue Manager Approval",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [400, -80]
+    },
+    {
+      "parameters": {"respondWith": "json", "responseBody": "={{ { ok: true, requestId: $json.requestId, status: 'pending_finance_review', route: $json.approvalRoute, message: 'Request queued for finance review.' } }}", "options": {"responseCode": 202}},
+      "id": "fb804c77-f163-4380-a5f7-4a961b44e6d0",
+      "name": "Queue Finance Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [400, 160]
+    },
+    {
+      "parameters": {"respondWith": "json", "responseBody": "={{ { ok: false, status: 'invalid_request', errors: $json.errors } }}", "options": {"responseCode": 400}},
+      "id": "2a986e87-ea82-43ca-b3d4-12b1d2b9f647",
+      "name": "Return Validation Errors",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [80, 240]
+    }
+  ],
+  "connections": {
+    "Receive Purchase Request": {"main": [[{"node": "Validate and Route", "type": "main", "index": 0}]]},
+    "Validate and Route": {"main": [[{"node": "Request Valid?", "type": "main", "index": 0}]]},
+    "Request Valid?": {"main": [[{"node": "Select Approval Route", "type": "main", "index": 0}], [{"node": "Return Validation Errors", "type": "main", "index": 0}]]},
+    "Select Approval Route": {"main": [[{"node": "Acknowledge Low Value", "type": "main", "index": 0}], [{"node": "Queue Manager Approval", "type": "main", "index": 0}], [{"node": "Queue Finance Review", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1"},
+  "versionId": "6ad847dd-18a3-468b-8c9d-56c5620be49c",
+  "meta": {"templateCredsSetupCompleted": true},
+  "tags": []
+}
